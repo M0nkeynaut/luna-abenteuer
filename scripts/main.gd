@@ -80,6 +80,11 @@ var heart_spawn := 0.0
 var font: Font
 var font_bold: Font
 
+# Touch-Bedienung (Tablet, Handy)
+var touch_mode := false
+var hold_active := false
+var hold_timer := 0.0
+
 # Entwicklerhilfe: Screenshot ueber die Kommandozeile (siehe README)
 var shot_path := ""
 var shot_frames := 0
@@ -88,6 +93,7 @@ var shot_wait := 30
 
 func _ready() -> void:
 	randomize()
+	touch_mode = DisplayServer.is_touchscreen_available()
 	font = _make_font(500)
 	font_bold = _make_font(800)
 	_reset_stats()
@@ -95,6 +101,12 @@ func _ready() -> void:
 
 
 func _make_font(weight: int) -> Font:
+	if OS.has_feature("web"):
+		# Im Browser gibt es keine Systemschriften: eingebaute Schrift nehmen und fett machen.
+		var v := FontVariation.new()
+		v.base_font = ThemeDB.fallback_font
+		v.variation_embolden = 0.9 if weight >= 700 else 0.15
+		return v
 	var f := SystemFont.new()
 	f.font_names = PackedStringArray(["Nunito", "Quicksand", "Comfortaa", "Ubuntu", "Noto Sans", "Segoe UI", "DejaVu Sans", "sans-serif"])
 	f.font_weight = weight
@@ -270,10 +282,18 @@ func _random_dir() -> Vector2i:
 func _unhandled_input(event: InputEvent) -> void:
 	if shot_path != "":
 		return
+	if event is InputEventScreenTouch:
+		# Beruehrungen kommen zusaetzlich als Mausklick an, hier nur die Anzeige umstellen.
+		touch_mode = true
+		return
 	if event is InputEventKey and event.pressed:
 		_on_key(event as InputEventKey)
-	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		_on_click(get_local_mouse_position())
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			var local := make_input_local(event) as InputEventMouseButton
+			_on_click(local.position)
+		else:
+			hold_active = false
 
 
 func _on_key(k: InputEventKey) -> void:
@@ -329,6 +349,7 @@ func _dir_for_key(code: Key) -> Vector2i:
 
 
 ## Maus oder Finger: Klick neben Luna krabbelt in diese Richtung, Klick auf Luna wartet.
+## Bleibt der Finger liegen, krabbelt Luna weiter, bis sie unter dem Finger ist.
 func _on_click(p: Vector2) -> void:
 	match state:
 		State.TITLE:
@@ -342,13 +363,48 @@ func _on_click(p: Vector2) -> void:
 			if win_time > 2.5:
 				state = State.TITLE
 		State.PLAY:
-			var v := p - cell_center(luna)
-			if v.length() < TILE * 0.5:
+			if touch_mode and _btn_restart().has_point(p):
+				load_level(level_index)
+				tell("Level neu gestartet.")
+				return
+			if touch_mode and _btn_menu().has_point(p):
+				state = State.TITLE
+				return
+			if p.y < HUD_H:
+				return
+			var dir := _dir_toward(p)
+			if dir == Vector2i.ZERO:
 				luna_wait()
-			elif absf(v.x) > absf(v.y):
-				luna_act(Vector2i.RIGHT if v.x > 0 else Vector2i.LEFT)
-			else:
-				luna_act(Vector2i.DOWN if v.y > 0 else Vector2i.UP)
+				return
+			luna_act(dir)
+			hold_active = true
+			hold_timer = 0.35
+
+
+func _dir_toward(p: Vector2) -> Vector2i:
+	var v := p - cell_center(luna)
+	if v.length() < TILE * 0.5:
+		return Vector2i.ZERO
+	if absf(v.x) > absf(v.y):
+		return Vector2i.RIGHT if v.x > 0 else Vector2i.LEFT
+	return Vector2i.DOWN if v.y > 0 else Vector2i.UP
+
+
+func _btn_restart() -> Rect2:
+	return Rect2(440, 14, 70, 36)
+
+
+func _btn_menu() -> Rect2:
+	return Rect2(518, 14, 70, 36)
+
+
+## Texte fuer Tablet und Handy umschreiben, wenn mit dem Finger gespielt wird.
+func _t(s: String) -> String:
+	if not touch_mode:
+		return s
+	return s.replace("Pfeiltasten oder WASD: krabbeln", "Neben Luna tippen oder den Finger liegen lassen: krabbeln") \
+		.replace("Leertaste: still warten.", "Auf Luna tippen: still warten.") \
+		.replace("(Mit R fängt das Level neu an.)", "(Mit „Neu“ oben fängt das Level neu an.)")
 
 
 # --- Lunas Zug -------------------------------------------------------------------
@@ -785,6 +841,18 @@ func _poof(p: Vector2) -> void:
 func _process(delta: float) -> void:
 	time += delta
 	input_cooldown = maxf(0.0, input_cooldown - delta)
+	if hold_active:
+		if state != State.PLAY or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			hold_active = false
+		else:
+			hold_timer -= delta
+			if hold_timer <= 0.0:
+				var dir := _dir_toward(get_local_mouse_position())
+				if dir == Vector2i.ZERO:
+					hold_active = false
+				else:
+					luna_act(dir)
+					hold_timer = 0.17
 	_animate(delta)
 	if state == State.EVENT:
 		event_age += delta
@@ -1222,17 +1290,24 @@ func _draw_hud() -> void:
 		Art.rattle(self, Vector2(bar.end.x + 30, 32), 0.9, time)
 	var lvl := "Level %d/%d · %s" % [level_index + 1, LevelData.LEVELS.size(), level.get("name", "")]
 	text(Vector2(VIEW_W - 470, 28), lvl, 20, Color("ffe1ee"), HORIZONTAL_ALIGNMENT_RIGHT, 450, true)
-	text(Vector2(VIEW_W - 470, 50), "Leertaste: warten · R: Level neu · Esc: Menü", 13, Color(1, 1, 1, 0.5), HORIZONTAL_ALIGNMENT_RIGHT, 450)
+	if touch_mode:
+		text(Vector2(VIEW_W - 470, 50), "Tippen: krabbeln · Auf Luna: warten", 13, Color(1, 1, 1, 0.5), HORIZONTAL_ALIGNMENT_RIGHT, 450)
+		for b in [[_btn_restart(), "Neu"], [_btn_menu(), "Menü"]]:
+			var br: Rect2 = b[0]
+			Art.rrect(self, br, 10.0, Color(1, 1, 1, 0.14))
+			text(Vector2(br.position.x, br.position.y + 24), b[1], 16, Color("ffe1ee"), HORIZONTAL_ALIGNMENT_CENTER, br.size.x, true)
+	else:
+		text(Vector2(VIEW_W - 470, 50), "Leertaste: warten · R: Level neu · Esc: Menü", 13, Color(1, 1, 1, 0.5), HORIZONTAL_ALIGNMENT_RIGHT, 450)
 	# Meldungsleiste ueber der untersten Wandreihe
 	var my := HUD_H + (ROWS - 1) * TILE
 	draw_rect(Rect2(0, my, VIEW_W, TILE), Color(0.09, 0.07, 0.14, 0.9))
 	if messages.size() >= 2:
 		var prev: Dictionary = messages[messages.size() - 2]
-		text(Vector2(20, my + 17), prev.text, 13, Color(1, 1, 1, 0.42))
+		text(Vector2(20, my + 17), _t(prev.text), 13, Color(1, 1, 1, 0.42))
 	if messages.size() >= 1:
 		var last: Dictionary = messages[messages.size() - 1]
 		var fresh := clampf(1.0 - (time - last.t) * 2.0, 0.0, 1.0)
-		text(Vector2(20, my + 39), last.text, 18, Color("fff2d6").lerp(Color("ffcf6a"), fresh), HORIZONTAL_ALIGNMENT_LEFT, -1, true)
+		text(Vector2(20, my + 39), _t(last.text), 18, Color("fff2d6").lerp(Color("ffcf6a"), fresh), HORIZONTAL_ALIGNMENT_LEFT, -1, true)
 
 
 func _draw_bubbles() -> void:
@@ -1268,12 +1343,14 @@ func _draw_intro() -> void:
 	var y := card.position.y + 132
 	draw_multiline_string(font, Vector2(x, y), intro, HORIZONTAL_ALIGNMENT_LEFT, w, 19, -1, Color("4a3a50"))
 	y += font.get_multiline_string_size(intro, HORIZONTAL_ALIGNMENT_LEFT, w, 19).y + 18
-	for tip in level["tips"]:
+	for raw_tip in level["tips"]:
+		var tip := _t(raw_tip)
 		Art.heart(self, Vector2(x + 8, y + 2), 6.0, Color("ff7a9a"))
 		draw_multiline_string(font, Vector2(x + 24, y + 8), tip, HORIZONTAL_ALIGNMENT_LEFT, w - 24, 17, -1, Color("5a4a62"))
 		y += font.get_multiline_string_size(tip, HORIZONTAL_ALIGNMENT_LEFT, w - 24, 17).y + 8
 	var a := 0.6 + 0.4 * sin(time * 4.0)
-	text(Vector2(x, card.end.y - 28), "Enter oder Leertaste: Los geht's!", 20, Color(0.75, 0.33, 0.54, a), HORIZONTAL_ALIGNMENT_CENTER, w, true)
+	var go := "Tippen: Los geht's!" if touch_mode else "Enter oder Leertaste: Los geht's!"
+	text(Vector2(x, card.end.y - 28), go, 20, Color(0.75, 0.33, 0.54, a), HORIZONTAL_ALIGNMENT_CENTER, w, true)
 
 
 func _draw_event() -> void:
@@ -1316,8 +1393,12 @@ func _draw_title() -> void:
 	Art.bottle(self, Vector2(300, 320), 1.7, time)
 	Art.pacifier(self, Vector2(660, 300), 1.6, time)
 	var a := 0.55 + 0.45 * sin(time * 3.5)
-	text(Vector2(0, 590), "Enter drücken zum Starten", 26, Color(1.0, 0.9, 0.95, a), HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, true, 6, Color("3a2050"))
-	text(Vector2(0, 622), "Pfeiltasten/WASD: krabbeln · Leertaste: warten · R: Level neu · Esc: Menü", 15, Color(1, 1, 1, 0.55), HORIZONTAL_ALIGNMENT_CENTER, VIEW_W)
+	if touch_mode:
+		text(Vector2(0, 590), "Tippen zum Starten", 26, Color(1.0, 0.9, 0.95, a), HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, true, 6, Color("3a2050"))
+		text(Vector2(0, 622), "Neben Luna tippen oder Finger liegen lassen: krabbeln · Auf Luna tippen: warten", 15, Color(1, 1, 1, 0.55), HORIZONTAL_ALIGNMENT_CENTER, VIEW_W)
+	else:
+		text(Vector2(0, 590), "Enter drücken zum Starten", 26, Color(1.0, 0.9, 0.95, a), HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, true, 6, Color("3a2050"))
+		text(Vector2(0, 622), "Pfeiltasten/WASD: krabbeln · Leertaste: warten · R: Level neu · Esc: Menü", 15, Color(1, 1, 1, 0.55), HORIZONTAL_ALIGNMENT_CENTER, VIEW_W)
 
 
 func _draw_win() -> void:
@@ -1362,7 +1443,7 @@ func _draw_win() -> void:
 	text(Vector2(0, 594), st, 16, Color(1, 1, 1, 0.75), HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, true, 4, Color("3a2050"))
 	if win_time > 2.5:
 		var a := 0.55 + 0.45 * sin(time * 3.5)
-		text(Vector2(0, 624), "Enter: nochmal spielen", 18, Color(1.0, 0.9, 0.95, a), HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, true, 4, Color("3a2050"))
+		text(Vector2(0, 624), "Tippen: nochmal spielen" if touch_mode else "Enter: nochmal spielen", 18, Color(1.0, 0.9, 0.95, a), HORIZONTAL_ALIGNMENT_CENTER, VIEW_W, true, 4, Color("3a2050"))
 
 
 # --- Entwicklerhilfe -------------------------------------------------------------------------
@@ -1384,6 +1465,8 @@ func _read_cmdline() -> void:
 			keys = a.substr(7)
 		elif a.begins_with("--wait="):
 			shot_wait = a.substr(7).to_int()
+		elif a == "--touch":
+			touch_mode = true
 	if st == "":
 		return
 	start_game(clampi(lvl - 1, 0, LevelData.LEVELS.size() - 1))

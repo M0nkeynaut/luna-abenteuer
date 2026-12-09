@@ -4,3 +4,6 @@
 
 # Exporte
 build/
+
+# Lokale Claude-Einstellungen
+.claude/

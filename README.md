@@ -10,6 +10,14 @@ Kleines Rundenspiel für Godot 4. Luna soll eigentlich schlafen, krabbelt aber n
 
 Weil die Datei nicht signiert ist, warnen Browser und Windows beim ersten Mal. Im Browser "Behalten" wählen, bei "Der Computer wurde durch Windows geschützt" auf "Weitere Informationen" und dann "Trotzdem ausführen" klicken.
 
+## Im Browser spielen (Tablet, Handy, PC)
+
+[m0nkeynaut.github.io/luna-abenteuer](https://m0nkeynaut.github.io/luna-abenteuer/) öffnen, am besten im Querformat. Das erste Laden dauert einen Moment (rund 40 MB), danach läuft das Spiel auch ohne Internet.
+
+Mit dem Finger: Neben Luna tippen krabbelt ein Feld in diese Richtung. Bleibt der Finger liegen, krabbelt Luna weiter, bis sie dort ankommt. Auf Luna tippen heisst warten. Oben gibt es die Knöpfe "Neu" (Level neu starten) und "Menü".
+
+Als App auf dem Startbildschirm: Auf dem iPad im Safari über "Teilen" und "Zum Home-Bildschirm", auf Android im Chrome über das Menü und "Zum Startbildschirm hinzufügen" oder "App installieren".
+
 ## Spielen mit Godot
 
 Godot 4.7 installieren (auf CachyOS oder Arch mit `sudo pacman -S godot`) und im Projektordner starten:
@@ -39,6 +47,16 @@ mkdir -p build && godot --headless --path . --export-release "Windows Desktop" b
 ```
 
 Heraus kommt eine einzelne `Luna.exe` mit eingebettetem Spiel. Weil die Datei nicht signiert ist, warnt Windows beim ersten Start. Über "Weitere Informationen" und "Trotzdem ausführen" startet das Spiel.
+
+## Browser-Version
+
+Mit denselben Export-Vorlagen:
+
+```bash
+mkdir -p build/web && godot --headless --path . --export-release "Web" build/web/index.html
+```
+
+Die Web-Version läuft ohne Threads und braucht deshalb keine besonderen Server-Header. Sie ist als Progressive Web App eingerichtet (Startbildschirm, offline). Veröffentlicht wird der Inhalt von `build/web` im Branch `gh-pages`, den GitHub Pages ausliefert.
 
 ## Regeln
 
